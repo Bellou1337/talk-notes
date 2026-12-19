@@ -6,12 +6,17 @@ const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const os = require('node:os');
 
-const revision = 'bb53ee204431c90d314c1cc08d28d23e5b7927cc';
-const modelUrl = `https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/${revision}/`;
+const revision = '32a4c7cc81809bd132e2d935ab99e9e6ab47fbec';
+const modelUrl = `https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16/resolve/${revision}/`;
 const files = [
-  ['base-encoder.int8.onnx', 29_120_534, '0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11'],
-  ['base-decoder.int8.onnx', 130_672_026, '9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d'],
-  ['base-tokens.txt', 816_730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'],
+  ['LICENSE', 1070, 'f00de6715714c7a63d08639cdbfaa40224eefc407302614bd19f1a8b98c875aa'],
+  ['tokens.txt', 196, '17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2'],
+  ['model.int8.onnx', 224721476, 'f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec'],
+];
+const legacyFiles = [
+  ['base-encoder.int8.onnx', 29_120_534],
+  ['base-decoder.int8.onnx', 130_672_026],
+  ['base-tokens.txt', 816_730],
 ];
 const total = files.reduce((sum, [, size]) => sum + size, 0);
 const sampleRate = 16_000;
@@ -19,9 +24,9 @@ const sampleRate = 16_000;
 let preparation;
 let recognizerPromise;
 
-function modelDir() {
+function modelDir(legacy = false) {
   const { app } = require('electron');
-  return path.join(app.getPath('userData'), 'speech', 'whisper-base-int8');
+  return path.join(app.getPath('userData'), 'speech', legacy ? 'whisper-base-int8' : 'gigaam-v3-ctc');
 }
 
 async function hasSize(file, size) {
@@ -30,12 +35,14 @@ async function hasSize(file, size) {
 }
 
 async function getSpeechState() {
-  const dir = modelDir();
-  const status = await Promise.all(files.map(([name, size]) => hasSize(path.join(dir, name), size)));
-  const modelReady = status.every(Boolean);
+  const ready = async (dir, list) => (await Promise.all(list.map(([name, size]) => hasSize(path.join(dir,name),size)))).every(Boolean);
+  const russianReady = await ready(modelDir(), files);
+  const modelReady = russianReady || await ready(modelDir(true), legacyFiles);
   return {
-    modelReady,
-    modelMessage: modelReady ? 'Локальное распознавание готово' : 'Загрузите модель речи один раз · 161 МБ',
+    modelReady, russianReady,
+    modelMessage: russianReady ? 'Русская речь · GigaAM v3' : modelReady
+      ? 'Whisper готов. Доступна русская модель GigaAM · 225 МБ'
+      : 'Загрузите модель русской речи · 225 МБ',
   };
 }
 
@@ -91,6 +98,7 @@ async function prepareSpeech(onProgress = () => {}) {
         }
       });
     }
+    recognizerPromise = undefined;
     return getSpeechState();
   })().finally(() => { preparation = undefined; });
   return preparation;
@@ -113,21 +121,26 @@ function readPcmWav(bytes) {
 function getRecognizer() {
   if (recognizerPromise) return recognizerPromise;
   recognizerPromise = (async () => {
-    const { modelReady } = await getSpeechState();
+    const { modelReady, russianReady } = await getSpeechState();
     if (!modelReady) throw new Error('Сначала загрузите модель распознавания в настройках.');
     const { OfflineRecognizer } = require('sherpa-onnx-node');
-    const dir = modelDir();
+    const dir = modelDir(!russianReady);
+    const model = russianReady ? {
+      nemoCtc: { model: path.join(dir,'model.int8.onnx') },
+      tokens: path.join(dir,'tokens.txt'),
+    } : {
+      whisper: {
+        encoder: path.join(dir,legacyFiles[0][0]),
+        decoder: path.join(dir,legacyFiles[1][0]),
+        language:'ru', task:'transcribe',
+      },
+      tokens: path.join(dir,legacyFiles[2][0]),
+      modelType:'whisper',
+    };
     return OfflineRecognizer.createAsync({
       featConfig: { sampleRate, featureDim: 80 },
       modelConfig: {
-        whisper: {
-          encoder: path.join(dir, files[0][0]),
-          decoder: path.join(dir, files[1][0]),
-          language: '',
-          task: 'transcribe',
-        },
-        tokens: path.join(dir, files[2][0]),
-        modelType: 'whisper',
+        ...model,
         numThreads: Math.min(4, os.availableParallelism()),
         provider: 'cpu',
         debug: 0,

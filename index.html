@@ -54,7 +54,7 @@
           <button type="submit" class="secondary" id="ask">Ответить</button>
         </div>
       </form>
-      <p class="help" id="heard" hidden></p>
+
       <div id="answers-empty" class="empty answer-empty">
         <h2>Ответы появятся здесь</h2>
         <p>Включите прослушивание на время вопросов или введите вопрос вручную.</p>
@@ -88,7 +88,7 @@
       <section class="settings-group">
         <h2>Речь и ответы</h2>
         <label for="audio-source">Источник звука</label>
-        <select id="audio-source"><option value="mic:">Микрофон по умолчанию</option></select>
+        <select id="audio-source"><option value="auto">Автоматически</option></select>
         <p id="audio-help" class="help"></p>
         <div class="connection"><p id="engine-state">Проверяем Codex CLI…</p><button id="refresh" class="secondary" type="button">Проверить</button></div>
         <div class="connection"><p id="model-state">Проверяем модель речи…</p><button id="prepare" class="secondary" type="button" hidden>Загрузить</button></div>
@@ -111,6 +111,11 @@
     </div>
     <p id="live-body" aria-live="polite"></p>
   </aside>
+  <div id="transcript" hidden>
+    <div><span>Распознано</span><button id="correct" type="button">Исправить</button></div>
+    <p id="heard" aria-live="polite"></p>
+  </div>
+  <div id="silence" hidden role="status"></div>
   <div id="notice" role="status" hidden></div>
 
   <footer>
@@ -134,12 +139,12 @@
       <div class="listen-info">
         <div class="source-row">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
-          <select id="quick-source" aria-label="Звук для вопросов" title="Выбрать источник звука"><option value="mic:">Микрофон</option></select>
+          <span id="current-input">Автовыбор звука</span>
         </div>
         <div class="listen-line"><i id="listen-dot" aria-hidden="true"></i><span id="listen-state" role="status">Прослушивание выключено</span></div>
         <meter id="voice-meter" hidden min="0" max="1" low="0.05" high="0.85" optimum="0.32" value="0" aria-label="Уровень звука"></meter>
       </div>
-      <button id="finish" class="secondary" type="button" title="Обработать текущую реплику без ожидания паузы" hidden>Ответить сейчас</button>
+      <button id="finish" class="secondary" type="button" title="Ответить на текущую или последнюю фразу" hidden>Ответить</button>
       <button id="listen" class="primary" type="button" aria-pressed="false">Слушать вопросы</button>
     </div>
   </footer>

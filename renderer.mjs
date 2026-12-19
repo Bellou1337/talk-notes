@@ -1,6 +1,7 @@
 import { savedDeck } from './decks.mjs';
 import { sections, materials, forDeck } from './notes.mjs';
-import { SAMPLE_RATE } from './speech-segmenter.mjs';
+import { AUTO, MeetingInput, savedInput, wantsLoopback } from './meeting-input.mjs';
+import { VoicePipeline } from './voice-pipeline.mjs';
 
 const $ = id => document.getElementById(id);
 const api = window.overlay;
@@ -19,8 +20,8 @@ let scrolling = false;
 let scrollFrame;
 let profiles = [newProfile()];
 let active = profiles[0];
-let source = 'mic:';
-let confirmedSource;
+let source = AUTO;
+let confirmedSource, heardContext, correction;
 let liveVisible = false;
 let startTime = null, accumulated = 0, clockTimer;
 
@@ -63,7 +64,7 @@ function report(error) {
 
 function save() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ profiles, id: active.id, source }));
+    localStorage.setItem(storageKey, JSON.stringify({ profiles, id: active.id, source, autoAvailable:true }));
     return true;
   } catch {
     notice('Не удалось сохранить данные. Проверьте свободное место или сократите материалы.', true);
@@ -136,8 +137,6 @@ function activate(profile) {
   hideAnswer();
   active = profile;
   page = 0;
-  $('heard').hidden = true;
-  $('heard').textContent = '';
   notice('');
   $('question').value = '';
   $('answer-history').replaceChildren();
@@ -235,6 +234,9 @@ function requireReady(voice) {
   return false;
 }
 
+$('question').oninput = () => {
+  if (!$('question').value.trim()) correction = undefined;
+};
 $('question-form').onsubmit = async event => {
   event.preventDefault();
   const text = $('question').value.trim();
@@ -242,11 +244,17 @@ $('question-form').onsubmit = async event => {
   const requestId = manualId = crypto.randomUUID();
   updateListening();
   try {
-    const result = await api.answer({ text, mode:'question', requestId, ...materials(active) });
+    session?.pipeline.discard(correction);
+    const result = await api.answer({
+      text, mode:'question', requestId, ...materials(active), slide:correction?.slide ?? pages[page]?.title,
+    });
     if (requestId !== manualId) return;
     if (!result.answer) return notice('Переформулируйте вопрос.', true);
     addAnswer(result);
-    if ($('question').value.trim() === text) $('question').value = '';
+    if ($('question').value.trim() === text) {
+      $('question').value = '';
+      correction = undefined;
+    }
   } catch (error) {
     if (manualId === requestId) report(error);
   } finally {
@@ -261,159 +269,152 @@ function updateListening() {
   $('listen').setAttribute('aria-pressed', Boolean(session));
   $('listen').textContent = session ? 'Стоп' : 'Слушать вопросы';
   $('listen-dot').classList.toggle('active', Boolean(session));
-  $('listen-state').textContent = session?.status || (manualId ? 'Готовлю ответ…' : 'Выключено');
-  $('finish').hidden = !session?.node;
-  $('voice-meter').hidden = !session?.stream;
+  const idle = source === AUTO ? 'Автовыбор звука' : source === 'system' ? 'Системный звук' : 'Микрофон';
+  $('current-input').textContent = session?.label || idle;
+  $('listen-state').textContent = session
+    ? session.status || (session.speaking ? 'Слышу речь' : session.quiet ? (heardContext ? 'Жду следующую реплику' : 'Нет сигнала') : 'Слушаю вопросы')
+    : manualId ? 'Готовлю ответ…' : 'Выключено';
+  $('finish').hidden = !session?.input?.node;
+  $('voice-meter').hidden = !session?.input?.stream;
   if (!session) $('voice-meter').value = 0;
+  $('silence').hidden = !session?.quiet || Boolean(heardContext);
+  if (session?.quiet) $('silence').textContent = session.system
+    ? 'Системный звук не поступает. Если собеседник говорит, проверьте выход звука в звонке и разрешение на запись звука системы.'
+    : 'В микрофоне тишина. Проверьте доступ к нему и выбранный вход в настройках.';
 }
 
 function stopAudio() {
   const current = session;
   session = null;
-  if (current?.requestId) api.cancel(current.requestId);
-  current?.stream?.getTracks().forEach(track => track.stop());
-  current?.node?.port.close();
-  current?.context?.close().catch(() => {});
+  current?.pipeline.stop();
+  current?.input.close();
   updateListening();
+}
+
+function clearTranscript() {
+  heardContext = undefined;
+  $('heard').textContent = '';
+  $('transcript').hidden = true;
 }
 
 function stopAll() {
   $('audio-consent').close();
-  confirmedSource = undefined;
+  confirmedSource = correction = undefined;
   if (manualId) api.cancel(manualId);
   manualId = null;
   stopAudio();
-}
-
-async function processQueue(current) {
-  if (current.requestId) return;
-  while (session === current && current.queue.length) {
-    try {
-      current.status = 'Распознаю речь…';
-      updateListening();
-      current.requestId = crypto.randomUUID();
-      const { text } = await api.transcribe({
-        requestId: current.requestId, bytes: current.queue.shift(), mimeType:'audio/wav',
-      });
-      if (session !== current) return;
-      if (!text || (text === current.last && Date.now() - current.lastTime < 12000)) continue;
-      current.last = text;
-      current.lastTime = Date.now();
-      current.status = 'Проверяю вопрос…';
-      $('heard').hidden = false;
-      $('heard').textContent = text;
-      updateListening();
-      current.requestId = crypto.randomUUID();
-      const result = await api.answer({ requestId:current.requestId, mode:'listen', text, ...materials(active) });
-      if (session !== current) return;
-      if (result.isQuestion && result.answer) {
-        $('heard').hidden = true;
-        addAnswer(result);
-      }
-    } catch (error) {
-      if (session === current) {
-        stopAudio();
-        report(error);
-      }
-      return;
-    } finally { current.requestId = null; }
-  }
-  current.status = 'Слушаю вопросы';
-  updateListening();
+  clearTranscript();
 }
 
 async function toggleAudio(shortcut = false) {
   if (session) return stopAudio();
-  if (!requireReady(true)) return;
-  const system = source === 'system';
-  if ($('audio-consent').open) return;
-  if (confirmedSource !== source) {
-    $('consent-source').textContent = system
-      ? 'Выбран системный звук. Будут слышны звонок и звуки других приложений.'
-      : 'Выбран микрофон. Будет слышно всё, что происходит рядом с ним.';
+  if (!requireReady(true) || $('audio-consent').open) return;
+  const supported = state.audioModes.includes('system');
+  const system = wantsLoopback(source,supported);
+  if (confirmedSource !== source || (system && shortcut)) {
+    $('consent-source').textContent = source === AUTO && system
+      ? 'Сначала подключится звук звонка и других приложений. Если он недоступен или отключится, включится микрофон. Источник будет виден внизу.'
+      : system ? 'Будут слышны звонок и звуки других приложений.' : 'Будет слышно всё, что улавливает микрофон.';
     $('audio-consent').showModal();
     return;
   }
-  if (system && shortcut) return notice('Чтобы начать захват системного звука, нажмите «Слушать вопросы» в окне.');
-  const current = session = { queue:[], status:'Подключаю звук…' };
+  clearTranscript();
+  notice('');
+  const current = session = {status:'Подключаю звук…'};
+  const fail = error => {
+    if (session !== current) return;
+    const mic = current.fallback || !system;
+    stopAudio();
+    if (error.name === 'NotAllowedError') {
+      notice(mic ? 'Нет доступа к микрофону. Проверьте разрешения в системе.'
+        : 'Нет доступа к звуку системы. Проверьте разрешения на запись экрана и звука.',true);
+    } else if (['NotFoundError','OverconstrainedError'].includes(error.name)) {
+      notice('Аудиовход недоступен. Проверьте устройство в настройках.',true);
+    } else report(error);
+  };
+  current.pipeline = new VoicePipeline({
+    api,
+    context: () => ({...materials(active),slide:pages[page]?.title}),
+    status: value => { current.status = value; updateListening(); },
+    transcript: (text, context) => {
+      heardContext = context;
+      $('heard').textContent = text;
+      $('heard').scrollTop = 0;
+      $('transcript').hidden = false;
+    },
+    answer:addAnswer,
+    warn: message => notice(message),
+    error: report,
+  });
+  current.input = new MeetingInput({
+    source, supported, devices:navigator.mediaDevices,
+    onSource: kind => {
+      current.quiet = current.speaking = false;
+      current.system = kind === 'system';
+      current.label = current.system ? 'Системный звук' : 'Микрофон';
+      if (kind === 'switching') {
+        current.fallback = true;
+        current.status = 'Подключаю микрофон…';
+        notice('Системный звук недоступен. Микрофон не услышит собеседника в наушниках.',true);
+      } else {
+        current.status = '';
+        if (current.fallback) current.label = 'Микрофон · резерв';
+      }
+      updateListening();
+    },
+    onQuiet: quiet => {
+      current.quiet = quiet;
+      if (quiet) { current.speaking = false; $('voice-meter').value = 0; }
+      updateListening();
+    },
+    onData: data => {
+      if (data.type === 'meter') {
+        $('voice-meter').value = Math.max(0, Math.min(1, (20 * Math.log10(data.rms || 1e-8) + 80) / 70));
+        if (current.speaking !== data.speaking) {
+          current.speaking = data.speaking;
+          updateListening();
+        }
+      } else if (data.type === 'phrase') current.pipeline.push(data.wav, data.manual);
+      else if (data.type === 'finished' && !data.emitted) current.pipeline.force();
+    },
+    onError:fail,
+  });
   updateListening();
   try {
-    const device = source.slice(4);
-    const stream = system
-      ? await navigator.mediaDevices.getDisplayMedia({video:true, audio:true})
-      : await navigator.mediaDevices.getUserMedia({video:false, audio:{
-        ...(device ? {deviceId:{exact:device}} : {}), echoCancellation:!device,
-        noiseSuppression:!device, autoGainControl:false,
-      }});
-    if (session !== current) return stream.getTracks().forEach(track => track.stop());
-    current.stream = stream;
-    stream.getVideoTracks().forEach(track => track.stop());
-    const [track] = stream.getAudioTracks();
-    if (!track || track.readyState !== 'live') throw new Error('От источника не поступает звук. Выберите другое устройство.');
-    track.onended = () => {
-      if (session === current) { stopAudio(); notice('Источник звука отключён.', true); }
-    };
-    const ctx = current.context = new AudioContext({sampleRate:SAMPLE_RATE});
-    if (ctx.sampleRate !== SAMPLE_RATE) throw new Error('Устройство не поддерживает частоту 16 кГц.');
-    await ctx.audioWorklet.addModule(new URL('./capture-worklet.mjs', import.meta.url));
+    await current.input.start();
     if (session !== current) return;
-    const node = current.node = new AudioWorkletNode(ctx, 'phrase-capture');
-    node.port.onmessage = ({ data }) => {
-      if (session !== current) return;
-      if (data.type === 'meter') $('voice-meter').value = Math.min(1, data.level * 3);
-      if (data.type === 'phrase') {
-        if (current.queue.length >= 2) {
-          current.queue.shift();
-          notice('Пропустил одну реплику, пока готовился ответ.');
-        }
-        current.queue.push(data.wav);
-        processQueue(current);
-      }
-    };
-    const silent = ctx.createGain();
-    silent.gain.value = 0;
-    ctx.createMediaStreamSource(stream).connect(node).connect(silent).connect(ctx.destination);
-    await ctx.resume();
-    if (session !== current) return;
-    current.status = 'Слушаю вопросы';
-    updateListening();
     if (tab !== 'notes' || !pages.length) showTab('answers');
     refreshDevices();
-  } catch (error) {
-    if (session !== current) return;
-    stopAudio();
-    if (system) notice('Не удалось получить системный звук. Проверьте разрешения на запись экрана и звука или выберите аудиовход.', true);
-    else if (error.name === 'NotAllowedError') notice('Доступ к звуку запрещён. Проверьте разрешения в системе.', true);
-    else if (['NotFoundError','OverconstrainedError'].includes(error.name)) notice('Источник недоступен. Выберите другое устройство в настройках.', true);
-    else report(error);
-  }
+  } catch (error) { fail(error); }
 }
 
 async function refreshDevices() {
   const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
   const select = $('audio-source');
-  select.replaceChildren(new Option('Микрофон по умолчанию','mic:'));
-  if (state?.audioModes.includes('system')) select.add(new Option('Системный звук','system'));
+  select.replaceChildren(new Option('Автоматически', AUTO), new Option('Микрофон по умолчанию','mic:'));
+  if (state?.audioModes.includes('system')) select.add(new Option('Только системный звук','system'));
   for (const device of devices) {
     if (device.kind !== 'audioinput' || !device.deviceId || device.deviceId === 'default') continue;
     select.add(new Option(device.label || 'Аудиовход ' + select.length,'mic:' + device.deviceId));
   }
   if (![...select.options].some(o => o.value === source)) select.add(new Option('Выбранный вход недоступен',source));
   select.value = source;
-  const quick = $('quick-source');
-  quick.replaceChildren(...Array.from(select.options, o => new Option(o.value === 'mic:' ? 'Микрофон' : o.text, o.value)));
-  quick.value = source;
 }
-for (const control of [$('audio-source'), $('quick-source')]) {
-  control.onchange = () => {
-    stopAudio();
-    confirmedSource = undefined;
-    source = control.value;
-    $('audio-source').value = $('quick-source').value = source;
-    save();
-    control.blur();
-  };
-}
+$('audio-source').onchange = () => {
+  stopAudio();
+  clearTranscript();
+  confirmedSource = undefined;
+  source = $('audio-source').value;
+  save();
+  updateListening();
+};
+$('correct').onclick = () => {
+  showTab('answers');
+  correction = heardContext;
+  $('question').value = $('heard').textContent;
+  $('answers').scrollTop = 0;
+  $('question').focus();
+};
 $('decline-audio').onclick = () => $('audio-consent').close();
 $('allow-audio').onclick = () => {
   $('audio-consent').close();
@@ -425,7 +426,7 @@ navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
 function modelStatus(result) {
   Object.assign(state, result);
   $('model-state').textContent = result.modelMessage;
-  $('prepare').hidden = result.modelReady;
+  $('prepare').hidden = result.russianReady ?? result.modelReady;
 }
 
 async function refresh() {
@@ -443,10 +444,10 @@ async function refresh() {
     const mod = mac ? '⌘' : 'Ctrl';
     $('shortcut-help').textContent = [
       state.hotkeys.visibility ? mod + ' + Shift + J — скрыть или показать окно.' : 'Сочетание для скрытия занято.',
-      state.hotkeys.listening ? mod + ' + Shift + L — включить или остановить микрофон.' : 'Сочетание для микрофона занято.',
+      state.hotkeys.listening ? mod + ' + Shift + L — включить или остановить прослушивание.' : 'Сочетание для прослушивания занято.',
     ].join(' ');
     $('audio-help').textContent = state.audioModes.includes('system')
-      ? 'Для звонка в наушниках выберите системный звук. Захватывается звук всех приложений.'
+      ? 'В режиме «Автоматически» сначала подключается звук приложений. Микрофон служит запасным входом, если подключение недоступно или прервалось. При обычной паузе в разговоре источник сохраняется.'
       : 'Для звонка в наушниках нужен виртуальный аудиовход со звуком встречи. Обычный микрофон слышит только то, что звучит в комнате.';
     await refreshDevices();
   } catch (error) { report(error); }
@@ -470,7 +471,7 @@ api.onModelProgress(({downloaded, total}) => { $('model-progress').value = downl
 api.onVisibility(visible => { if (!visible) { pauseReading(); stopAll(); } });
 api.onShortcut(key => { if (key === 'toggle-listening') toggleAudio(true); });
 $('refresh').onclick = refresh;
-$('finish').onclick = () => session?.node?.port.postMessage('finish');
+$('finish').onclick = () => session?.input?.node?.port.postMessage('finish');
 $('listen').onclick = () => toggleAudio();
 $('close').onclick = () => { stopAll(); api.close(); };
 $('minimize').onclick = () => { stopAll(); api.minimize(); };
@@ -631,7 +632,7 @@ document.addEventListener('keydown', event => {
     stopAll();
     return api.hide();
   }
-  if (tab !== 'notes' || event.altKey || event.metaKey || event.ctrlKey || event.target.tagName === 'SELECT') return;
+  if (tab !== 'notes' || event.altKey || event.metaKey || event.ctrlKey || ['SELECT','INPUT','TEXTAREA'].includes(event.target.tagName)) return;
   if (event.key === ' ' && !pages.length) return;
   if (navigate(event.key)) event.preventDefault();
 });
@@ -641,7 +642,7 @@ try {
   if (saved?.profiles?.length) {
     profiles = saved.profiles;
     active = profiles.find(p => p.id === saved.id) || profiles[0];
-    source = saved.source || source;
+    source = savedInput(saved);
   }
 } catch { notice('Не удалось прочитать сохранённые профили.', true); }
 activate(active);

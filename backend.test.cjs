@@ -44,3 +44,14 @@ test('normalizes narration to an empty suggestion and rejects malformed output',
   });
   assert.throws(() => readAnswer('{"answer":"неполный объект"}'));
 });
+
+test('listening preserves the previous utterance as context only and accepts speech without punctuation', () => {
+  const request = { text:'а на тесте', previous:'Как измеряли качество', slide:'Оценка', mode:'listen' };
+  const prompt = buildPrompt(normalizeInput(request));
+  assert.match(prompt, /без вопросительного знака/);
+  const data = JSON.parse(prompt.split('ДАННЫЕ\n\n').at(-1));
+  assert.equal(data.previous, request.previous);
+  assert.equal(data.slide, request.slide);
+  assert.equal(data.utterance, request.text);
+  assert.equal(normalizeInput({...request,mode:'question'}).previous, undefined);
+});

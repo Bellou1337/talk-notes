@@ -99,7 +99,6 @@ option { background: var(--control); color: var(--text); }
 .listen-bar { min-height: 70px; padding-block: 12px; }
 .listen-info { flex: 1; min-width: 0; }
 .source-row { gap: 5px; }
-#quick-source { field-sizing: content; max-width: calc(100% - 23px); padding: 1px 2px; height: 25px; background: transparent; border: none; font-size: 13px; font-weight: 550; text-overflow: ellipsis; }
 .listen-line { gap: 6px; color: var(--muted); font-size: 12px; margin-top: 3px; }
 #listen-dot { display: block; width: 6px; height: 6px; border-radius: 50%; background: #808086; margin-inline: 5px; flex-shrink: 0; }
 #listen-dot.active { background: #ff9f3c; }
@@ -177,3 +176,15 @@ dialog p { color: var(--soft); font-size: 14px; line-height: 1.45; margin: 12px 
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none; } }
 @media (prefers-contrast: more) { :root { --muted: #cdcdcf; --line: #737377; } }
+#current-input { font-size: 13px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#transcript, #silence { padding: 8px var(--edge); border-top: 1px solid var(--line); background: var(--surface); }
+#transcript > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+#correct { color: var(--soft); padding: 4px 6px; margin-right: -6px; font-size: 12px; }
+#transcript #heard { font-size: 14px; color: var(--text); max-height: 9vh; margin: 0; padding: 3px 0; overflow-y: auto; line-height: 1.4; }
+#silence { font-size: 12px; line-height: 1.4; color: var(--soft); max-height: 12vh; overflow-y: auto; }
+@media (max-height: 620px) {
+  #transcript { padding-block: 4px; }
+  #transcript #heard { max-height: 6vh; }
+  #live-answer { max-height: 24vh; }
+  #silence { max-height: 9vh; }
+}
