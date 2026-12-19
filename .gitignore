@@ -1,0 +1,11 @@
+node_modules/
+release/
+.DS_Store
+pdf/
+preview/
+.env
+.env.*
+*.log
+*.pem
+*.p12
+*.key

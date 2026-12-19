@@ -1,0 +1,102 @@
+{
+  "name": "defense-overlay",
+  "version": "1.1.1",
+  "private": true,
+  "description": "Подсказки для выступлений с локальным распознаванием речи",
+  "author": "Talk Notes",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test backend.test.cjs window-pair.test.cjs",
+    "test:restore": "node scripts/test-restore.cjs",
+    "build:mac": "electron-builder --mac zip",
+    "build:win": "electron-builder --win zip --x64",
+    "postinstall": "node scripts/pdf-assets.cjs"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.4"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "pdfjs-dist": "6.5.438",
+    "playwright-core": "1.62.0"
+  },
+  "build": {
+    "appId": "local.talknotes.overlay",
+    "productName": "Talk Notes",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release/${version}"
+    },
+    "npmRebuild": false,
+    "files": [
+      "*.cjs",
+      "!*.test.cjs",
+      "*.html",
+      "*.mjs",
+      "!*.test.mjs",
+      "*.css",
+      "package.json",
+      "pdf/**/*",
+      "!release{,/**/*}",
+      "!scripts{,/**/*}",
+      "!*.test.*",
+      "!*.md",
+      "!build{,/**/*}",
+      "!.*"
+    ],
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-*/**/*"
+    ],
+    "mac": {
+      "identity": "-",
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Talk Notes распознаёт вопросы, когда вы включаете прослушивание.",
+        "NSAudioCaptureUsageDescription": "Talk Notes распознаёт вопросы из звука звонка, когда вы включаете прослушивание."
+      },
+      "files": [
+        "*.cjs",
+        "!*.test.cjs",
+        "*.html",
+        "*.mjs",
+        "!*.test.mjs",
+        "*.css",
+        "package.json",
+        "pdf/**/*",
+        "!release{,/**/*}",
+        "!scripts{,/**/*}",
+        "!*.test.*",
+        "!*.md",
+        "!build{,/**/*}",
+        "!.*",
+        "!node_modules/sherpa-onnx-win-*/**/*"
+      ],
+      "hardenedRuntime": false
+    },
+    "win": {
+      "files": [
+        "*.cjs",
+        "!*.test.cjs",
+        "*.html",
+        "*.mjs",
+        "!*.test.mjs",
+        "*.css",
+        "package.json",
+        "pdf/**/*",
+        "!release{,/**/*}",
+        "!scripts{,/**/*}",
+        "!*.test.*",
+        "!*.md",
+        "!build{,/**/*}",
+        "!.*",
+        "!node_modules/sherpa-onnx-darwin-*/**/*"
+      ],
+      "signExecutable": false
+    },
+    "icon": "build/icon.png",
+    "compression": "normal"
+  },
+  "productName": "Talk Notes"
+}
